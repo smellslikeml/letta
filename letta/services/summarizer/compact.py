@@ -15,6 +15,7 @@ from letta.schemas.llm_config import LLMConfig
 from letta.schemas.message import Message, MessageCreate
 from letta.schemas.provider_trace import BillingContext
 from letta.schemas.user import User
+from letta.services.summarizer.elastic_context import summarize_via_elastic_context
 from letta.services.summarizer.self_summarizer import self_summarize_all, self_summarize_sliding_window
 from letta.services.summarizer.summarizer_all import summarize_all
 from letta.services.summarizer.summarizer_config import CompactionSettings, get_default_prompt_for_mode, get_default_summarizer_model
@@ -282,6 +283,37 @@ async def compact_messages(
                     "prompt": get_default_prompt_for_mode("all"),
                 }
             )
+            summary, compacted_messages = await summarize_all(
+                actor=actor,
+                llm_config=summarizer_llm_config,
+                summarizer_config=fallback_config,
+                in_context_messages=messages,
+                agent_id=agent_id,
+                agent_tags=agent_tags,
+                run_id=run_id,
+                step_id=step_id,
+                billing_context=billing_context,
+            )
+            summarization_mode_used = "all"
+    elif summarizer_config.mode == "elastic":
+        try:
+            summary, compacted_messages = await summarize_via_elastic_context(
+                actor=actor,
+                llm_config=summarizer_llm_config,
+                agent_llm_config=agent_llm_config,
+                summarizer_config=summarizer_config,
+                in_context_messages=messages,
+                agent_id=agent_id,
+                agent_tags=agent_tags,
+                run_id=run_id,
+                step_id=step_id,
+                billing_context=billing_context,
+            )
+        except ContextWindowExceededError:
+            raise
+        except Exception as e:
+            logger.warning(f"Elastic context summarization failed with exception: {str(e)}. Falling back to all mode.")
+            fallback_config = summarizer_config.model_copy(update={"mode": "all", "prompt": get_default_prompt_for_mode("all")})
             summary, compacted_messages = await summarize_all(
                 actor=actor,
                 llm_config=summarizer_llm_config,
